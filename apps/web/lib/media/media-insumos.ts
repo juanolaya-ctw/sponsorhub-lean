@@ -21,15 +21,20 @@ import {
 
 export const MEDIA_INSUMOS_BUCKET = "sponsorhub-archivos"
 
+export type MediaInsumoTipo = "imagen" | "texto" | "archivo"
+
 export type MediaInsumoRow = {
   id: string
   assetEjecutadoId: string
   clienteId: string
   contactoId: string | null
-  nombreArchivo: string
-  storagePath: string
+  nombreArchivo: string | null
+  storagePath: string | null
   subidoPor: string | null
   createdAt: string
+  checklistItemId: string | null
+  tipo: MediaInsumoTipo | null
+  contenidoTexto: string | null
 }
 
 export type UploadInsumoInput = {
@@ -40,6 +45,8 @@ export type UploadInsumoInput = {
   assetEjecutadoId: string
   filename: string
   uuid: string
+  checklistItemId?: string | null
+  tipo?: MediaInsumoTipo | null
 }
 
 export type UploadInsumoPlan =
@@ -56,6 +63,9 @@ export type UploadInsumoPlan =
         nombre_archivo: string
         storage_path: string
         subido_por: string
+        checklist_item_id: string | null
+        tipo: MediaInsumoTipo | null
+        contenido_texto: null
       }
       /** Explícito: no tocar estado del asset. */
       mustNotChangeAssetEstado: true
@@ -109,6 +119,11 @@ export const authorizeUploadMediaInsumo = (
   })
   if (!pathCheck.ok) return pathCheck
 
+  const tipo =
+    input.tipo === "imagen" || input.tipo === "texto" || input.tipo === "archivo"
+      ? input.tipo
+      : null
+
   return {
     ok: true,
     storagePath,
@@ -122,6 +137,9 @@ export const authorizeUploadMediaInsumo = (
       nombre_archivo: input.filename,
       storage_path: storagePath,
       subido_por: input.profile.userId,
+      checklist_item_id: input.checklistItemId?.trim() || null,
+      tipo,
+      contenido_texto: null,
     },
     mustNotChangeAssetEstado: true,
   }
@@ -174,6 +192,10 @@ export const authorizeDownloadMediaInsumo = (
     input.claimedClienteId !== input.insumo.clienteId
   ) {
     return { ok: false, error: "No autorizado para esta empresa." }
+  }
+
+  if (!input.insumo.storagePath) {
+    return { ok: false, error: "Esta entrega no tiene archivo descargable." }
   }
 
   if (input.claimedPath && input.claimedPath !== input.insumo.storagePath) {

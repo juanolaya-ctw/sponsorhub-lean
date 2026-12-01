@@ -19,7 +19,12 @@ import {
   type MediaContactoAuthProfile,
   type MediaContactoLink,
 } from "./media-contacto-auth"
-import { normalizarNombreAsset, parseChecklist } from "./portal-cliente"
+import {
+  normalizarNombreAsset,
+  parseChecklistItems,
+  type ChecklistItemDef,
+  type TipoInsumoChecklist,
+} from "./portal-cliente"
 
 export const MARCA_FOLDER = "marca"
 
@@ -85,40 +90,79 @@ export function ultimoPorTipo(
   return out
 }
 
-export type ItemChecklist =
-  | { texto: string; tipo: TipoMarca; cargado: ArchivoMarca | null }
-  | { texto: string; tipo: null; cargado: null }
+export type ItemChecklist = {
+  id: string
+  texto: string
+  tipoInsumo: TipoInsumoChecklist
+  /** Subtipo de marca cuando tipoInsumo === "marca"; null en el resto. */
+  tipo: TipoMarca | null
+  cargado: ArchivoMarca | null
+}
 
 export function clasificarChecklist(
   texto: string | null | undefined,
   cargados: ReadonlyMap<TipoMarca, ArchivoMarca>,
 ): ItemChecklist[] {
-  return parseChecklist(texto).map((item) => {
-    const tipo = tipoMarcaDeItem(item)
-    if (!tipo) return { texto: item, tipo: null, cargado: null }
-    return { texto: item, tipo, cargado: cargados.get(tipo) ?? null }
+  const defs = parseChecklistItems(texto, {
+    inferMarca: (label) => tipoMarcaDeItem(label),
   })
+  return defs.map((def) => itemFromDef(def, cargados))
+}
+
+export function itemFromDef(
+  def: ChecklistItemDef,
+  cargados: ReadonlyMap<TipoMarca, ArchivoMarca>,
+): ItemChecklist {
+  if (def.tipo === "marca") {
+    const tipo =
+      (def.marcaTipo && isTipoMarca(def.marcaTipo)
+        ? def.marcaTipo
+        : tipoMarcaDeItem(def.label)) ?? null
+    if (tipo) {
+      return {
+        id: def.id,
+        texto: def.label,
+        tipoInsumo: "marca",
+        tipo,
+        cargado: cargados.get(tipo) ?? null,
+      }
+    }
+  }
+  return {
+    id: def.id,
+    texto: def.label,
+    tipoInsumo: def.tipo === "marca" ? "archivo" : def.tipo,
+    tipo: null,
+    cargado: null,
+  }
 }
 
 /**
  * ¿Hay que pedirle algo al cliente en esta pieza?
  * Solo aplica en pendiente_insumos (no cambia el estado en BD).
  * - Falta algún insumo de marca → sí.
- * - Hay ítems propios de la pieza y aún no subió ningún archivo a la pieza → sí.
- * - Sin checklist: sí mientras no haya subido nada a la pieza.
+ * - Ítem propio sin entrega vinculada (o sin archivos de pieza en legacy) → sí.
  * Un insumo de marca ya cargado nunca cuenta como pendiente.
  */
 export function piezaEsperaAlCliente(input: {
   estado: string
   items: readonly ItemChecklist[]
   archivosPieza: number
+  /** Conteos de entrega por checklist_item_id (texto o archivo). */
+  entregasPorItem?: ReadonlyMap<string, number>
 }): boolean {
   if (input.estado !== "pendiente_insumos") return false
   const faltaMarca = input.items.some((i) => i.tipo !== null && !i.cargado)
   if (faltaMarca) return true
-  const propios = input.items.filter((i) => i.tipo === null).length
+  const propios = input.items.filter((i) => i.tipo === null)
   if (input.items.length === 0) return input.archivosPieza === 0
-  return propios > 0 && input.archivosPieza === 0
+  if (propios.length === 0) return false
+  if (input.entregasPorItem) {
+    return propios.some(
+      (i) => (input.entregasPorItem!.get(i.id) ?? 0) === 0,
+    )
+  }
+  return input.archivosPieza === 0
 }
 
 // ── Storage / autorización ───────────────────────────────────────────────────

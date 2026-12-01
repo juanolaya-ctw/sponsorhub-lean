@@ -34,6 +34,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ChecklistItemsEditor } from "@/components/media/checklist-items-editor";
+import {
+  checklistItemsToText,
+  parseChecklistItems,
+  type ChecklistItemDef,
+} from "@/lib/media/portal-cliente";
+import { tipoMarcaDeItem } from "@/lib/media/insumos-marca";
 import {
   createCatalogAsset,
   updateCatalogAsset,
@@ -50,7 +57,11 @@ function AssetForm({
 }) {
   const [nombre, setNombre] = useState(initial?.nombre ?? "");
   const [descripcion, setDescripcion] = useState(initial?.descripcion ?? "");
-  const [checklist, setChecklist] = useState(initial?.insumosChecklist ?? "");
+  const [items, setItems] = useState<ChecklistItemDef[]>(() =>
+    parseChecklistItems(initial?.insumosChecklist ?? "", {
+      inferMarca: (label) => tipoMarcaDeItem(label),
+    }),
+  );
   const [costo, setCosto] = useState(String(initial?.costoCreditos ?? ""));
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -59,6 +70,7 @@ function AssetForm({
     const costoNum = parseInt(costo, 10);
     if (!nombre.trim()) { setError("El nombre es requerido."); return; }
     if (!costo || isNaN(costoNum) || costoNum <= 0) { setError("El costo debe ser un número positivo."); return; }
+    const checklist = checklistItemsToText(items);
     startTransition(async () => {
       const result = initial
         ? await updateCatalogAsset(initial.id, nombre.trim(), descripcion.trim() || null, costoNum, checklist)
@@ -77,11 +89,11 @@ function AssetForm({
         <Label htmlFor="asset-descripcion">Descripción</Label>
         <Textarea id="asset-descripcion" value={descripcion ?? ""} onChange={(e) => setDescripcion(e.target.value)} className="mt-1" rows={2} />
       </div>
-      <div>
-        <Label htmlFor="asset-checklist">Insumos que debe entregar el cliente</Label>
-        <Textarea id="asset-checklist" value={checklist} onChange={(e) => setChecklist(e.target.value)} className="mt-1" rows={6} placeholder={"Un insumo por línea, ej.:\nLogo Original (png)\nManual Marca\nCTA: 2-3 palabras"} />
-        <p className="mt-1 text-xs text-muted-foreground">Checklist por defecto para cada pieza de este tipo. Se puede ajustar en cada pieza desde la ficha del cliente.</p>
-      </div>
+      <ChecklistItemsEditor
+        items={items}
+        onChange={setItems}
+        idPrefix={initial ? `edit-${initial.id}` : "new-asset"}
+      />
       <div>
         <Label htmlFor="asset-costo">Costo (créditos)</Label>
         <Input id="asset-costo" type="number" min={1} value={costo} onChange={(e) => setCosto(e.target.value)} className="mt-1" />
@@ -106,7 +118,7 @@ function CreateAssetDialog() {
       <DialogTrigger asChild>
         <Button type="button">+ Nuevo asset</Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader><DialogTitle>Nuevo asset</DialogTitle></DialogHeader>
         <AssetForm key={key} onSuccess={handleSuccess} />
       </DialogContent>
@@ -124,7 +136,7 @@ function EditAssetDialog({ asset }: { asset: CatalogAsset }) {
       <DialogTrigger asChild>
         <Button type="button" size="sm" variant="outline">Editar</Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader><DialogTitle>Editar asset</DialogTitle></DialogHeader>
         <AssetForm key={key} initial={asset} onSuccess={handleSuccess} />
       </DialogContent>
@@ -221,7 +233,7 @@ export function CatalogoTable({ assets }: { assets: CatalogAsset[] }) {
                 <TableRow key={asset.id}>
                   <TableCell className="font-medium">{asset.nombre}</TableCell>
                   <TableCell className="text-muted-foreground">{asset.descripcion ?? "—"}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{asset.insumosChecklist ? `${asset.insumosChecklist.split("\n").filter(Boolean).length} ítems` : "Sin definir"}</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{asset.insumosChecklist ? `${parseChecklistItems(asset.insumosChecklist).length} ítems` : "Sin definir"}</TableCell>
                   <TableCell>{asset.costoCreditos}</TableCell>
                   <TableCell>
                     <Badge variant={asset.activo ? "secondary" : "outline"}>

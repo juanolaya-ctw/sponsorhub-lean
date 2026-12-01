@@ -14,14 +14,16 @@ import {
   assertMarcaPath,
   isMissingTableError,
   planUploadMarcaAdmin,
+  tipoMarcaDeItem,
 } from "@/lib/media/insumos-marca";
 import { MEDIA_INSUMOS_BUCKET } from "@/lib/media/media-insumos";
 import {
-  checklistToText,
+  checklistItemsToText,
   normalizeInstruccionesInsumos,
-  parseChecklist,
+  parseChecklistItems,
   type InstruccionesInsumosInput,
 } from "@/lib/media/portal-cliente";
+import { notifySlackInsumoSubido } from "@/lib/notifications/slack";
 
 export type MediaActionState = { error: string | null; success?: boolean };
 export type MediaActionStateWithId = MediaActionState & { clienteId?: string };
@@ -688,7 +690,11 @@ export async function createCatalogAsset(
     costo_creditos: costoCreditos,
   };
   if (insumosChecklist !== undefined) {
-    insert.insumos_checklist = checklistToText(parseChecklist(insumosChecklist));
+    insert.insumos_checklist = checklistItemsToText(
+      parseChecklistItems(insumosChecklist, {
+        inferMarca: (label) => tipoMarcaDeItem(label),
+      }),
+    );
   }
   const { error } = await admin.from("media_assets_catalogo").insert(insert);
 
@@ -713,7 +719,11 @@ export async function updateCatalogAsset(
     costo_creditos: costoCreditos,
   };
   if (insumosChecklist !== undefined) {
-    patch.insumos_checklist = checklistToText(parseChecklist(insumosChecklist));
+    patch.insumos_checklist = checklistItemsToText(
+      parseChecklistItems(insumosChecklist, {
+        inferMarca: (label) => tipoMarcaDeItem(label),
+      }),
+    );
   }
   const { error } = await admin
     .from("media_assets_catalogo")
@@ -993,6 +1003,21 @@ export async function finalizarSubidaMarcaAdmin(
     }
     return { error: error.message };
   }
+  const { data: cli } = await admin
+    .from("media_clientes")
+    .select("nombre, empresa")
+    .eq("id", clienteId)
+    .maybeSingle();
+  void notifySlackInsumoSubido({
+    kind: "marca",
+    clienteId,
+    clienteNombre:
+      (cli?.empresa as string | null)?.trim() ||
+      (cli?.nombre as string | null)?.trim() ||
+      null,
+    itemLabel: tipo,
+    filename,
+  });
   revalidateMedia(clienteId);
   return { error: null, success: true };
 }
@@ -1022,4 +1047,30 @@ export async function eliminarInsumoMarcaAdmin(
   }
   revalidateMedia(clienteId);
   return { error: null, success: true };
+}
+
+/** Descarga firmada de un insumo de pieza (archivo). */
+export async function firmarDescargaInsumoAdmin(
+  insumoId: string,
+): Promise<{ error: string | null; signedUrl?: string }> {
+  await requireAdmin();
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("media_asset_insumos")
+    .select("id, nombre_archivo, storage_path")
+    .eq("id", insumoId)
+    .maybeSingle();
+  if (error) return { error: error.message };
+  if (!data?.storage_path) {
+    return { error: "Esta entrega no tiene archivo descargable." };
+  }
+  const { data: signed, error: signError } = await admin.storage
+    .from(MEDIA_INSUMOS_BUCKET)
+    .createSignedUrl(data.storage_path as string, 60, {
+      download: (data.nombre_archivo as string | null) ?? undefined,
+    });
+  if (signError || !signed?.signedUrl) {
+    return { error: signError?.message ?? "No se pudo firmar la URL." };
+  }
+  return { error: null, signedUrl: signed.signedUrl };
 }

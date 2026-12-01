@@ -66,10 +66,10 @@ describe("ultimoPorTipo / clasificar", () => {
       "Logo Original (png)\nLogo Blanco/Negro (png)\nCTA: 2-3 palabras",
       ultimoPorTipo([logo]),
     )
-    expect(items.map((i) => [i.tipo, Boolean(i.cargado)])).toEqual([
-      ["logo_original", true],
-      ["logo_bn", false],
-      [null, false],
+    expect(items.map((i) => [i.tipoInsumo, i.tipo, Boolean(i.cargado)])).toEqual([
+      ["marca", "logo_original", true],
+      ["marca", "logo_bn", false],
+      ["archivo", null, false],
     ])
   })
 })

@@ -3,23 +3,16 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { requireAdmin } from "@/lib/auth/require-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ActivarCicloDialog } from "./activar-ciclo-dialog";
 import { ActivarAssetDialog } from "./activar-asset-dialog";
-import { AssetEstadoSelect } from "./asset-estado-select";
 import { CerrarCicloDialog } from "./cerrar-ciclo-dialog";
-import { EditarNotasDialog } from "./editar-notas-dialog";
-import { InstruccionesInsumosDialog } from "./instrucciones-insumos-dialog";
 import { MarcaAdminPanel, type MarcaAdminItem } from "./marca-admin-panel";
+import {
+  AssetsCicloTable,
+  type AssetCicloRow,
+} from "./assets-ciclo-table";
 import {
   clasificarChecklist,
   isMissingTableError,
@@ -28,11 +21,10 @@ import {
 } from "@/lib/media/insumos-marca";
 import { instruccionesEfectivas } from "@/lib/media/portal-cliente";
 import { MEDIA_INSUMOS_BUCKET } from "@/lib/media/media-insumos";
-import { estadoFechaLimite, formatFechaCorta, hoyBogota, numerarPiezas, tieneInstrucciones } from "@/lib/media/portal-cliente";
+import { hoyBogota, numerarPiezas } from "@/lib/media/portal-cliente";
 import { TopupDialog } from "./topup-dialog";
 import { CambiarPlanDialog } from "./cambiar-plan-dialog";
 import { EditarCreditosDialog } from "./editar-creditos-dialog";
-import { EliminarAssetButton } from "./eliminar-asset-button";
 import { ClienteMediaTabs } from "./cliente-media-tabs";
 import { TopupsHistorial, type TopupRow } from "./topups-historial";
 import { EmpresaCrmHeading } from "../empresa-crm-heading";
@@ -45,23 +37,11 @@ import {
   type ContactoTableRow,
 } from "@/lib/media/empresa-contactos";
 
-type AssetEstado =
-  | "pendiente_insumos"
-  | "insumos_recibidos"
-  | "en_ejecucion"
-  | "entregado"
-  | "aprobado";
-
 function formatPeriodo(periodo: string) {
   return new Date(`${periodo}T00:00:00`).toLocaleDateString("es-CO", {
     month: "long",
     year: "numeric",
   });
-}
-
-function formatDate(value: string | null | undefined) {
-  if (!value) return "—";
-  return new Date(value).toLocaleDateString("es-CO", { dateStyle: "medium" });
 }
 
 function formatUsd(value: number) {
@@ -340,10 +320,61 @@ export default async function ClienteMediaPage({
     for (const t of tipos) pedidosPorTipo[t] = (pedidosPorTipo[t] ?? 0) + 1;
   }
 
+  const currentAssetIds = currentAssets.map((a) => a.id);
+  const insumosPiezaResult =
+    currentAssetIds.length > 0
+      ? await admin
+          .from("media_asset_insumos")
+          .select(
+            "id, asset_ejecutado_id, checklist_item_id, tipo, nombre_archivo, contenido_texto, created_at",
+          )
+          .in("asset_ejecutado_id", currentAssetIds)
+          .order("created_at", { ascending: true })
+      : { data: [], error: null };
+  if (
+    insumosPiezaResult.error &&
+    !isMissingTableError(insumosPiezaResult.error) &&
+    insumosPiezaResult.error.code !== "42703"
+  ) {
+    throw new Error(insumosPiezaResult.error.message);
+  }
+  const insumosByAsset = new Map<string, AssetCicloRow["insumos"]>();
+  for (const row of insumosPiezaResult.data ?? []) {
+    const aid = row.asset_ejecutado_id as string;
+    const list = insumosByAsset.get(aid) ?? [];
+    list.push({
+      id: row.id as string,
+      checklistItemId: (row.checklist_item_id as string | null) ?? null,
+      tipo: (row.tipo as string | null) ?? null,
+      nombreArchivo: (row.nombre_archivo as string | null) ?? null,
+      contenidoTexto: (row.contenido_texto as string | null) ?? null,
+      createdAt: row.created_at as string,
+    });
+    insumosByAsset.set(aid, list);
+  }
+
   const hoy = hoyBogota();
 
   const resolveAssetNombre = (assetId: unknown) =>
     catalogMap.get(assetId as string) ?? "—";
+
+  const assetsCicloRows: AssetCicloRow[] = currentAssets.map((a) => ({
+    id: a.id,
+    assetId: a.asset_id,
+    nombre: resolveAssetNombre(a.asset_id),
+    numero: numeroPieza.get(a.id) ?? 0,
+    costoCreditos: a.costo_creditos,
+    estado: a.estado,
+    notasCs: a.notas_cs,
+    evidenciasUrl: a.evidencias_url,
+    entregadoAt: a.entregado_at,
+    insumosNotas: a.insumos_notas,
+    insumosFormato: a.insumos_formato,
+    insumosFechaLimite: a.insumos_fecha_limite,
+    fechaPlaneada: a.fecha_planeada,
+    checklistDefecto: checklistPorAsset.get(a.asset_id) ?? null,
+    insumos: insumosByAsset.get(a.id) ?? [],
+  }));
 
   const reporteUrl = currentCycleId
     ? `/api/media/reporte/${currentCycleId}`
@@ -384,133 +415,11 @@ export default async function ClienteMediaPage({
           </p>
         </div>
       ) : (
-        <div className="mt-4 rounded-xl border border-border bg-white">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Asset</TableHead>
-                <TableHead>Costo</TableHead>
-                <TableHead>Estado</TableHead>
-                <TableHead>Fechas</TableHead>
-                <TableHead>Evidencias</TableHead>
-                <TableHead>Entregado</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {currentAssets.map((a) => {
-                const estado =
-                  (a.estado as AssetEstado) ?? "pendiente_insumos";
-                const assetNombre = resolveAssetNombre(a.asset_id);
-                const insumosDefinidos = tieneInstrucciones({
-                  instrucciones: a.insumos_notas,
-                  formato: a.insumos_formato,
-                  fechaLimite: a.insumos_fecha_limite,
-                });
-                const fechaLimite = formatFechaCorta(a.insumos_fecha_limite);
-                const checklistDefecto =
-                  checklistPorAsset.get(a.asset_id) ?? null;
-                return (
-                  <TableRow key={a.id}>
-                    <TableCell className="font-medium">
-                      <span className="mr-1 text-muted-foreground">
-                        #{numeroPieza.get(a.id) ?? "?"}
-                      </span>
-                      {assetNombre}
-                      <p className="text-xs font-normal text-muted-foreground">
-                        {insumosDefinidos
-                          ? `Insumos definidos${fechaLimite ? ` · límite ${fechaLimite}` : ""}`
-                          : checklistDefecto
-                            ? "Insumos: checklist por defecto del catálogo"
-                            : "Sin instrucciones de insumos"}
-                      </p>
-                    </TableCell>
-                    <TableCell>{a.costo_creditos} cr.</TableCell>
-                    <TableCell>
-                      <AssetEstadoSelect
-                        assetId={a.id}
-                        estado={estado}
-                        clienteId={clienteId}
-                      />
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {(() => {
-                        const e = estadoFechaLimite(a.insumos_fecha_limite, hoy);
-                        const planeada = formatFechaCorta(a.fecha_planeada);
-                        return (
-                          <div className="space-y-0.5">
-                            <p
-                              className={
-                                e === "vencida" && estado === "pendiente_insumos"
-                                  ? "font-medium text-amber-700"
-                                  : undefined
-                              }
-                            >
-                              Insumos: {fechaLimite ?? "sin fecha"}
-                              {e === "vencida" && estado === "pendiente_insumos"
-                                ? " (vencida)"
-                                : ""}
-                            </p>
-                            <p className="text-muted-foreground">
-                              Planeada: {planeada ?? "sin fecha"}
-                            </p>
-                          </div>
-                        );
-                      })()}
-                    </TableCell>
-                    <TableCell>
-                      {a.evidencias_url ? (
-                        <a
-                          href={a.evidencias_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-sm text-secondary hover:underline"
-                        >
-                          Ver
-                        </a>
-                      ) : (
-                        "—"
-                      )}
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {formatDate(a.entregado_at)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <InstruccionesInsumosDialog
-                          assetId={a.id}
-                          assetNombre={assetNombre}
-                          clienteId={clienteId}
-                          definidas={insumosDefinidos}
-                          initial={{
-                            instrucciones:
-                              a.insumos_notas ?? checklistDefecto ?? "",
-                            formato: a.insumos_formato ?? "",
-                            fechaLimite: a.insumos_fecha_limite ?? "",
-                            fechaPlaneada: a.fecha_planeada ?? "",
-                          }}
-                        />
-                        <EditarNotasDialog
-                          assetId={a.id}
-                          assetNombre={assetNombre}
-                          notasCs={a.notas_cs ?? ""}
-                          evidenciasUrl={a.evidencias_url ?? ""}
-                          clienteId={clienteId}
-                          estado={estado}
-                        />
-                        <EliminarAssetButton
-                          assetId={a.id}
-                          assetNombre={assetNombre}
-                          clienteId={clienteId}
-                        />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+        <AssetsCicloTable
+          clienteId={clienteId}
+          assets={assetsCicloRows}
+          hoy={hoy}
+        />
       )}
     </section>
   ) : (

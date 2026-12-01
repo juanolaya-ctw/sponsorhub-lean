@@ -29,15 +29,32 @@ import {
   type TipoMarca,
 } from "@/lib/media/insumos-marca"
 import {
+  CONTENIDO_TEXTO_MAX,
+  LABEL_TIPO_INSUMO,
+} from "@/lib/media/portal-cliente"
+import {
   finalizarSubidaMarcaContacto,
   firmarDescargaInsumoMarcaContacto,
   firmarDescargaInsumoMediaContacto,
   prepararSubidaMarcaContacto,
   finalizarSubidaInsumoPieza,
+  guardarTextoInsumoPieza,
   prepararSubidaInsumoPieza,
 } from "./contacto-insumos-actions"
 
 const MAX_MB = 15
+
+const TEXT_FILE_ACCEPT =
+  ".txt,.md,.docx,.doc,text/plain,text/markdown,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+export type ContactoMediaInsumo = {
+  id: string
+  nombreArchivo: string | null
+  createdAt: string
+  checklistItemId: string | null
+  tipo: string | null
+  contenidoTexto: string | null
+}
 
 export type ContactoMediaAsset = {
   id: string
@@ -53,11 +70,7 @@ export type ContactoMediaAsset = {
   formato: string | null
   fechaLimite: string | null
   fechaPlaneada: string | null
-  insumos: {
-    id: string
-    nombreArchivo: string
-    createdAt: string
-  }[]
+  insumos: ContactoMediaInsumo[]
 }
 
 export type ContactoMediaCycle = {
@@ -105,10 +118,30 @@ type MarcaCtx = {
 function itemsDePieza(asset: ContactoMediaAsset, marca: MarcaCtx): ItemChecklist[] {
   const cargados = marca.porCliente.get(asset.clienteId) ?? new Map()
   const items = clasificarChecklist(asset.instrucciones, cargados)
-  // Sin la tabla de marca activa, todo se muestra como ítem normal.
+  // Sin la tabla de marca activa, no pedir subida de marca.
   return marca.ready
     ? items
-    : items.map((i) => ({ texto: i.texto, tipo: null, cargado: null }))
+    : items.map((i) =>
+        i.tipo
+          ? {
+              ...i,
+              tipoInsumo: "archivo" as const,
+              tipo: null,
+              cargado: null,
+            }
+          : i,
+      )
+}
+
+function entregasPorItemMap(
+  insumos: ContactoMediaInsumo[],
+): Map<string, number> {
+  const m = new Map<string, number>()
+  for (const i of insumos) {
+    if (!i.checklistItemId) continue
+    m.set(i.checklistItemId, (m.get(i.checklistItemId) ?? 0) + 1)
+  }
+  return m
 }
 
 export function ContactoMediaView({
@@ -231,6 +264,7 @@ function CycleSection({
         estado: asset.estado,
         items,
         archivosPieza: asset.insumos.length,
+        entregasPorItem: entregasPorItemMap(asset.insumos),
       }),
     }
   })
@@ -400,13 +434,9 @@ function AssetInsumosCard({
   espera: boolean
   hoy: string
 }) {
-  const router = useRouter()
-  const inputRef = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
-  const [pending, startTransition] = useTransition()
   const estadoBase = estadoCliente(asset.estado)
-  // Si solo faltaban insumos de marca ya cargados, no insistir al cliente.
   const estado =
     asset.estado === "pendiente_insumos" && !espera
       ? {
@@ -421,66 +451,10 @@ function AssetInsumosCard({
   const estadoLimite = estadoFechaLimite(asset.fechaLimite, hoy)
   const planeada = formatFechaCorta(fechaPlaneadaVisible(asset.fechaPlaneada, hoy))
   const entregada = formatDateTime(asset.entregadaEl)
-  const hayInstrucciones = Boolean(asset.instrucciones || asset.formato)
-
-  const handleFile = (file: File | undefined) => {
-    if (!file) return
-    setError(null)
-    setSuccess(null)
-    if (file.size > MAX_MB * 1024 * 1024) {
-      setError(`El archivo pesa más de ${MAX_MB} MB. Comprímelo o divídelo.`)
-      return
-    }
-    startTransition(async () => {
-      const prepared = await prepararSubidaInsumoPieza({
-        clienteId: asset.clienteId,
-        assetEjecutadoId: asset.id,
-        filename: file.name,
-      })
-      if (!prepared.data || prepared.error) {
-        setError(prepared.error ?? "No se pudo preparar la subida.")
-        return
-      }
-      const { error: uploadError } = await createClient()
-        .storage.from(MEDIA_INSUMOS_BUCKET)
-        .uploadToSignedUrl(prepared.data.path, prepared.data.token, file, {
-          contentType: file.type || undefined,
-        })
-      if (uploadError) {
-        setError(uploadError.message)
-        return
-      }
-      const result = await finalizarSubidaInsumoPieza({
-        clienteId: asset.clienteId,
-        assetEjecutadoId: asset.id,
-        storagePath: prepared.data.path,
-        filename: file.name,
-      })
-      if (result.error) {
-        setError(result.error)
-        return
-      }
-      setSuccess(
-        `Listo, recibimos «${file.name}». El equipo de Colombia Tech lo revisará.`,
-      )
-      router.refresh()
-    })
-  }
-
-  const handleDownload = (insumoId: string) => {
-    setError(null)
-    startTransition(async () => {
-      const result = await firmarDescargaInsumoMediaContacto({
-        insumoId,
-        claimedClienteId: asset.clienteId,
-      })
-      if (result.error || !result.signedUrl) {
-        setError(result.error ?? "No se pudo descargar.")
-        return
-      }
-      window.open(result.signedUrl, "_blank", "noopener,noreferrer")
-    })
-  }
+  const itemIds = new Set(items.map((i) => i.id))
+  const orphans = asset.insumos.filter(
+    (i) => !i.checklistItemId || !itemIds.has(i.checklistItemId),
+  )
 
   return (
     <div className="rounded-xl border border-border bg-white px-4 py-4">
@@ -512,92 +486,54 @@ function AssetInsumosCard({
         />
       ) : null}
 
-      <div className="mt-3 rounded-lg bg-muted/40 px-3 py-2 text-sm">
+      {asset.formato ? (
+        <p className="mt-3 text-xs text-muted-foreground">
+          Formato sugerido: {asset.formato}
+        </p>
+      ) : null}
+
+      <div className="mt-3 space-y-3">
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
           Qué necesitamos
         </p>
-        {hayInstrucciones ? (
-          <div className="mt-1 space-y-1">
-            {asset.instrucciones ? (
-              <ChecklistPieza items={items} clienteId={asset.clienteId} />
-            ) : null}
-            {asset.formato ? (
-              <p>
-                <span className="text-muted-foreground">Formato: </span>
-                {asset.formato}
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <p className="mt-1 text-muted-foreground">
+        {items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
             Colombia Tech te indicará qué archivos necesita esta pieza.
           </p>
+        ) : (
+          items.map((item) => (
+            <InsumoSlot
+              key={item.id}
+              asset={asset}
+              item={item}
+              entregas={asset.insumos.filter(
+                (i) => i.checklistItemId === item.id,
+              )}
+              onError={setError}
+              onSuccess={setSuccess}
+            />
+          ))
         )}
       </div>
 
-      <div className="mt-3">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Archivos de esta pieza
-        </p>
-        <ul className="mt-1 space-y-1 text-sm">
-          {asset.insumos.length === 0 ? (
-            <li className="text-muted-foreground">Aún no has subido archivos.</li>
-          ) : (
-            asset.insumos.map((insumo) => (
-              <li
+      {orphans.length > 0 ? (
+        <div className="mt-3">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Otras entregas
+          </p>
+          <ul className="mt-1 space-y-1 text-sm">
+            {orphans.map((insumo) => (
+              <EntregaInsumoLi
                 key={insumo.id}
-                className="flex items-center justify-between gap-2"
-              >
-                <span>
-                  {insumo.nombreArchivo}
-                  {formatDateTime(insumo.createdAt) ? (
-                    <span className="text-xs text-muted-foreground">
-                      {" "}
-                      · {formatDateTime(insumo.createdAt)}
-                    </span>
-                  ) : null}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={pending}
-                  onClick={() => handleDownload(insumo.id)}
-                  aria-label={`Descargar ${insumo.nombreArchivo}`}
-                >
-                  Descargar
-                </Button>
-              </li>
-            ))
-          )}
-        </ul>
-      </div>
+                insumo={insumo}
+                clienteId={asset.clienteId}
+                onError={setError}
+              />
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <input
-          ref={inputRef}
-          type="file"
-          className="sr-only"
-          aria-label={`Subir archivo para ${titulo}`}
-          onChange={(e) => {
-            handleFile(e.target.files?.[0])
-            e.target.value = ""
-          }}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={pending}
-          onClick={() => inputRef.current?.click()}
-          aria-label={`Subir archivo para ${titulo}`}
-        >
-          {pending ? "Subiendo…" : "Subir archivo"}
-        </Button>
-        <span className="text-xs text-muted-foreground">
-          {asset.formato ? `${asset.formato} · ` : ""}máx. {MAX_MB} MB
-        </span>
-      </div>
       {success ? (
         <p className="mt-2 text-sm text-green-700" role="status">
           {success}
@@ -612,50 +548,283 @@ function AssetInsumosCard({
   )
 }
 
-function ChecklistPieza({
-  items,
-  clienteId,
+function InsumoSlot({
+  asset,
+  item,
+  entregas,
+  onError,
+  onSuccess,
 }: {
-  items: ItemChecklist[]
-  clienteId: string
+  asset: ContactoMediaAsset
+  item: ItemChecklist
+  entregas: ContactoMediaInsumo[]
+  onError: (msg: string | null) => void
+  onSuccess: (msg: string | null) => void
 }) {
-  if (items.length === 0) return null
-  if (items.length === 1 && items[0]!.tipo === null) {
-    return <p className="whitespace-pre-line">{items[0]!.texto}</p>
+  const router = useRouter()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [pending, startTransition] = useTransition()
+  const [texto, setTexto] = useState("")
+
+  if (item.tipo !== null) {
+    return (
+      <div className="rounded-lg border border-border bg-muted/30 px-3 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            aria-hidden
+            className={item.cargado ? "text-emerald-700" : "text-muted-foreground"}
+          >
+            {item.cargado ? "✓" : "•"}
+          </span>
+          <span className="text-sm font-medium">{item.texto}</span>
+          <span className="text-xs text-muted-foreground">
+            {LABEL_TIPO_INSUMO.marca}
+          </span>
+          {item.cargado ? (
+            <>
+              <CargadoBadge />
+              <VerArchivoMarcaButton archivo={item.cargado} />
+            </>
+          ) : (
+            <SubirMarcaButton
+              clienteId={asset.clienteId}
+              tipo={item.tipo}
+              label="Subir (sirve para todas tus piezas)"
+            />
+          )}
+        </div>
+      </div>
+    )
   }
+
+  const tipoEntrega =
+    item.tipoInsumo === "imagen"
+      ? "imagen"
+      : item.tipoInsumo === "texto"
+        ? "texto"
+        : "archivo"
+
+  const handleFile = (file: File | undefined) => {
+    if (!file) return
+    onError(null)
+    onSuccess(null)
+    if (file.size > MAX_MB * 1024 * 1024) {
+      onError(`El archivo pesa más de ${MAX_MB} MB. Comprímelo o divídelo.`)
+      return
+    }
+    startTransition(async () => {
+      const prepared = await prepararSubidaInsumoPieza({
+        clienteId: asset.clienteId,
+        assetEjecutadoId: asset.id,
+        filename: file.name,
+        checklistItemId: item.id,
+        tipo: tipoEntrega,
+      })
+      if (!prepared.data || prepared.error) {
+        onError(prepared.error ?? "No se pudo preparar la subida.")
+        return
+      }
+      const { error: uploadError } = await createClient()
+        .storage.from(MEDIA_INSUMOS_BUCKET)
+        .uploadToSignedUrl(prepared.data.path, prepared.data.token, file, {
+          contentType: file.type || undefined,
+        })
+      if (uploadError) {
+        onError(uploadError.message)
+        return
+      }
+      const result = await finalizarSubidaInsumoPieza({
+        clienteId: asset.clienteId,
+        assetEjecutadoId: asset.id,
+        storagePath: prepared.data.path,
+        filename: file.name,
+        checklistItemId: item.id,
+        tipo: tipoEntrega,
+        itemLabel: item.texto,
+      })
+      if (result.error) {
+        onError(result.error)
+        return
+      }
+      onSuccess(`Listo, recibimos «${file.name}».`)
+      router.refresh()
+    })
+  }
+
+  const handleSaveTexto = () => {
+    onError(null)
+    onSuccess(null)
+    startTransition(async () => {
+      const result = await guardarTextoInsumoPieza({
+        clienteId: asset.clienteId,
+        assetEjecutadoId: asset.id,
+        checklistItemId: item.id,
+        texto,
+        itemLabel: item.texto,
+      })
+      if (result.error) {
+        onError(result.error)
+        return
+      }
+      setTexto("")
+      onSuccess("Texto guardado.")
+      router.refresh()
+    })
+  }
+
+  const accept =
+    item.tipoInsumo === "imagen"
+      ? "image/*"
+      : item.tipoInsumo === "texto"
+        ? TEXT_FILE_ACCEPT
+        : undefined
+
   return (
-    <ul className="space-y-1">
-      {items.map((item, i) =>
-        item.tipo === null ? (
-          <li key={i} className="flex gap-2">
-            <span aria-hidden className="text-muted-foreground">•</span>
-            <span>{item.texto}</span>
-          </li>
-        ) : (
-          <li key={i} className="flex flex-wrap items-center gap-2">
-            <span aria-hidden className={item.cargado ? "text-emerald-700" : "text-muted-foreground"}>
-              {item.cargado ? "✓" : "•"}
-            </span>
-            <span>{item.texto}</span>
-            {item.cargado ? (
-              <>
-                <CargadoBadge />
-                <span className="text-xs text-muted-foreground">
-                  {formatDateTime(item.cargado.createdAt)} · de tus archivos de marca
-                </span>
-                <VerArchivoMarcaButton archivo={item.cargado} />
-              </>
-            ) : (
-              <SubirMarcaButton
-                clienteId={clienteId}
-                tipo={item.tipo}
-                label="Subir (sirve para todas tus piezas)"
-              />
-            )}
-          </li>
-        ),
-      )}
-    </ul>
+    <div className="rounded-lg border border-border bg-muted/30 px-3 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-sm font-medium">{item.texto}</p>
+        <span className="text-xs text-muted-foreground">
+          {LABEL_TIPO_INSUMO[item.tipoInsumo]}
+          {entregas.length
+            ? ` · ${entregas.length} entrega${entregas.length === 1 ? "" : "s"}`
+            : ""}
+        </span>
+      </div>
+
+      {entregas.length > 0 ? (
+        <ul className="mt-2 space-y-1 text-sm">
+          {entregas.map((insumo) => (
+            <EntregaInsumoLi
+              key={insumo.id}
+              insumo={insumo}
+              clienteId={asset.clienteId}
+              onError={onError}
+            />
+          ))}
+        </ul>
+      ) : null}
+
+      {item.tipoInsumo === "texto" ? (
+        <div className="mt-2 space-y-2">
+          <label className="sr-only" htmlFor={`texto-${asset.id}-${item.id}`}>
+            Escribir texto para {item.texto}
+          </label>
+          <textarea
+            id={`texto-${asset.id}-${item.id}`}
+            className="min-h-[80px] w-full rounded-md border border-input bg-white px-3 py-2 text-sm"
+            value={texto}
+            maxLength={CONTENIDO_TEXTO_MAX}
+            placeholder="Escribe aquí el texto solicitado…"
+            onChange={(e) => setTexto(e.target.value)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={pending || !texto.trim()}
+              onClick={handleSaveTexto}
+              aria-label={`Guardar texto de ${item.texto}`}
+            >
+              {pending ? "Guardando…" : "Guardar texto"}
+            </Button>
+            <span className="text-xs text-muted-foreground">o sube un archivo</span>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          ref={inputRef}
+          type="file"
+          className="sr-only"
+          accept={accept}
+          aria-label={`Subir ${LABEL_TIPO_INSUMO[item.tipoInsumo]} para ${item.texto}`}
+          onChange={(e) => {
+            handleFile(e.target.files?.[0])
+            e.target.value = ""
+          }}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={pending}
+          onClick={() => inputRef.current?.click()}
+          aria-label={`Subir ${LABEL_TIPO_INSUMO[item.tipoInsumo]} para ${item.texto}`}
+        >
+          {pending
+            ? "Subiendo…"
+            : item.tipoInsumo === "imagen"
+              ? "Subir imagen"
+              : item.tipoInsumo === "texto"
+                ? "Subir archivo de texto"
+                : "Subir archivo"}
+        </Button>
+        <span className="text-xs text-muted-foreground">máx. {MAX_MB} MB</span>
+      </div>
+    </div>
+  )
+}
+
+function EntregaInsumoLi({
+  insumo,
+  clienteId,
+  onError,
+}: {
+  insumo: ContactoMediaInsumo
+  clienteId: string
+  onError: (msg: string | null) => void
+}) {
+  const [pending, startTransition] = useTransition()
+
+  const handleDownload = () => {
+    onError(null)
+    startTransition(async () => {
+      const result = await firmarDescargaInsumoMediaContacto({
+        insumoId: insumo.id,
+        claimedClienteId: clienteId,
+      })
+      if (result.error || !result.signedUrl) {
+        onError(result.error ?? "No se pudo descargar.")
+        return
+      }
+      window.open(result.signedUrl, "_blank", "noopener,noreferrer")
+    })
+  }
+
+  return (
+    <li className="rounded-md bg-white/80 px-2 py-1.5">
+      {insumo.contenidoTexto ? (
+        <p className="whitespace-pre-wrap text-sm">{insumo.contenidoTexto}</p>
+      ) : null}
+      {insumo.nombreArchivo ? (
+        <div className="flex items-center justify-between gap-2">
+          <span>
+            {insumo.nombreArchivo}
+            {formatDateTime(insumo.createdAt) ? (
+              <span className="text-xs text-muted-foreground">
+                {" "}
+                · {formatDateTime(insumo.createdAt)}
+              </span>
+            ) : null}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={pending}
+            onClick={handleDownload}
+            aria-label={`Descargar ${insumo.nombreArchivo}`}
+          >
+            Descargar
+          </Button>
+        </div>
+      ) : insumo.contenidoTexto ? (
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Texto · {formatDateTime(insumo.createdAt)}
+        </p>
+      ) : null}
+    </li>
   )
 }
 

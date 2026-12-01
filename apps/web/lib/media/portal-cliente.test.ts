@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  checklistItemsToText,
   checklistToText,
   estadoFechaLimite,
   fechaPlaneadaVisible,
@@ -8,6 +9,7 @@ import {
   instruccionesEfectivas,
   normalizarNombreAsset,
   parseChecklist,
+  parseChecklistItems,
   formatFechaCorta,
   formatPeriodoCiclo,
   formatUsdTarifa,
@@ -109,7 +111,7 @@ describe("normalizeInstruccionesInsumos", () => {
   })
   it("valida fecha y longitudes", () => {
     expect(normalizeInstruccionesInsumos({ fechaLimite: "2026-13-01" }).ok).toBe(false)
-    expect(normalizeInstruccionesInsumos({ instrucciones: "x".repeat(2001) }).ok).toBe(false)
+    expect(normalizeInstruccionesInsumos({ instrucciones: "x".repeat(8001) }).ok).toBe(false)
     expect(normalizeInstruccionesInsumos({ formato: "x".repeat(201) }).ok).toBe(false)
     const ok = normalizeInstruccionesInsumos({ fechaLimite: "2026-11-30" })
     expect(ok.ok && ok.patch.insumos_fecha_limite).toBe("2026-11-30")
@@ -143,6 +145,34 @@ describe("checklist de insumos", () => {
     expect(parseChecklist(null)).toEqual([])
     expect(checklistToText([" a ", "", "b"])).toBe("a\nb")
     expect(checklistToText([])).toBeNull()
+  })
+  it("parsea JSON tipado y serializa", () => {
+    const json = checklistItemsToText([
+      { id: "a1", label: "Fotos", tipo: "imagen" },
+      { id: "a2", label: "CTA", tipo: "texto" },
+      { id: "a3", label: "Logo original", tipo: "marca", marcaTipo: "logo_original" },
+    ])
+    expect(json).toContain('"tipo":"imagen"')
+    const items = parseChecklistItems(json)
+    expect(items).toEqual([
+      { id: "a1", label: "Fotos", tipo: "imagen" },
+      { id: "a2", label: "CTA", tipo: "texto" },
+      { id: "a3", label: "Logo original", tipo: "marca", marcaTipo: "logo_original" },
+    ])
+    expect(parseChecklist(json)).toEqual(["Fotos", "CTA", "Logo original"])
+  })
+  it("legacy → archivo (o marca si inferMarca)", () => {
+    const plain = parseChecklistItems("Fotos del producto\nTexto CTA")
+    expect(plain.map((i) => [i.tipo, i.label])).toEqual([
+      ["archivo", "Fotos del producto"],
+      ["archivo", "Texto CTA"],
+    ])
+    const withMarca = parseChecklistItems("Logo Original (png)\nCTA", {
+      inferMarca: (l) => (l.toLowerCase().includes("logo original") ? "logo_original" : null),
+    })
+    expect(withMarca[0]?.tipo).toBe("marca")
+    expect(withMarca[0]?.marcaTipo).toBe("logo_original")
+    expect(withMarca[1]?.tipo).toBe("archivo")
   })
   it("pieza sobrescribe catálogo", () => {
     expect(instruccionesEfectivas("propia", "def")).toEqual({ texto: "propia", origen: "pieza" })

@@ -1,54 +1,63 @@
-"use client";
+"use client"
 
-import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label"
+import { Input } from "@/components/ui/input"
+import { ChecklistItemsEditor } from "@/components/media/checklist-items-editor"
 import {
   FORMATO_MAX,
-  INSTRUCCIONES_MAX,
-} from "@/lib/media/portal-cliente";
+  checklistItemsToText,
+  parseChecklistItems,
+  type ChecklistItemDef,
+} from "@/lib/media/portal-cliente"
+import { tipoMarcaDeItem } from "@/lib/media/insumos-marca"
 
 export type InstruccionesInsumosValue = {
-  instrucciones: string;
-  formato: string;
-  fechaLimite: string;
-  fechaPlaneada: string;
-};
+  instrucciones: string
+  formato: string
+  fechaLimite: string
+  fechaPlaneada: string
+}
 
 export const EMPTY_INSTRUCCIONES: InstruccionesInsumosValue = {
   instrucciones: "",
   formato: "",
   fechaLimite: "",
   fechaPlaneada: "",
-};
+}
+
+export function itemsFromInstrucciones(
+  instrucciones: string,
+): ChecklistItemDef[] {
+  return parseChecklistItems(instrucciones, {
+    inferMarca: (label) => tipoMarcaDeItem(label),
+  })
+}
 
 export function InstruccionesInsumosFields({
   value,
   onChange,
   idPrefix,
 }: {
-  value: InstruccionesInsumosValue;
-  onChange: (next: InstruccionesInsumosValue) => void;
-  idPrefix: string;
+  value: InstruccionesInsumosValue
+  onChange: (next: InstruccionesInsumosValue) => void
+  idPrefix: string
 }) {
+  const items = itemsFromInstrucciones(value.instrucciones)
+
+  const handleItemsChange = (next: ChecklistItemDef[]) => {
+    onChange({
+      ...value,
+      instrucciones: checklistItemsToText(next) ?? "",
+    })
+  }
+
   return (
     <div className="grid gap-3">
-      <div>
-        <Label htmlFor={`${idPrefix}-instrucciones`}>
-          ¿Qué debe subir el cliente?
-        </Label>
-        <Textarea
-          id={`${idPrefix}-instrucciones`}
-          value={value.instrucciones}
-          onChange={(e) =>
-            onChange({ ...value, instrucciones: e.target.value })
-          }
-          className="mt-1"
-          rows={4}
-          maxLength={INSTRUCCIONES_MAX}
-          placeholder="Ej.: Logo en alta resolución, 3 fotos del producto y un texto de 80 palabras con el mensaje clave."
-        />
-      </div>
+      <ChecklistItemsEditor
+        items={items}
+        onChange={handleItemsChange}
+        idPrefix={idPrefix}
+      />
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <Label htmlFor={`${idPrefix}-fecha`}>
@@ -80,23 +89,21 @@ export function InstruccionesInsumosFields({
         </div>
       </div>
       <div>
-        <div>
-          <Label htmlFor={`${idPrefix}-formato`}>Formato aceptado</Label>
-          <Input
-            id={`${idPrefix}-formato`}
-            value={value.formato}
-            onChange={(e) => onChange({ ...value, formato: e.target.value })}
-            className="mt-1"
-            maxLength={FORMATO_MAX}
-            placeholder="Ej.: PDF, PNG o JPG"
-          />
-        </div>
+        <Label htmlFor={`${idPrefix}-formato`}>Formato aceptado (nota)</Label>
+        <Input
+          id={`${idPrefix}-formato`}
+          value={value.formato}
+          onChange={(e) => onChange({ ...value, formato: e.target.value })}
+          className="mt-1"
+          maxLength={FORMATO_MAX}
+          placeholder="Ej.: PDF, PNG o JPG — opcional, refuerzo al tipo de cada ítem"
+        />
       </div>
       <p className="text-xs text-muted-foreground">
-        El cliente ve la fecha límite destacada en la pieza y el checklist
-        encima del botón para subir archivos. La fecha planeada solo se le
-        muestra si es futura. Todo es opcional.
+        El cliente ve cada ítem con el control adecuado (imágenes, texto o
+        archivo) y la fecha límite destacada. La fecha planeada solo se le
+        muestra si es futura.
       </p>
     </div>
-  );
+  )
 }

@@ -193,8 +193,39 @@ export function formatUsdTarifa(value: number | null | undefined): string | null
 
 // ── Instrucciones de insumos (admin) ─────────────────────────────────────────
 
-export const INSTRUCCIONES_MAX = 2000
+export const INSTRUCCIONES_MAX = 8000
 export const FORMATO_MAX = 200
+export const CHECKLIST_ITEM_LABEL_MAX = 200
+export const CONTENIDO_TEXTO_MAX = 5000
+
+export const TIPOS_INSUMO_CHECKLIST = [
+  "imagen",
+  "texto",
+  "archivo",
+  "marca",
+] as const
+
+export type TipoInsumoChecklist = (typeof TIPOS_INSUMO_CHECKLIST)[number]
+
+export type ChecklistItemDef = {
+  id: string
+  label: string
+  tipo: TipoInsumoChecklist
+  /** Solo cuando tipo === "marca". */
+  marcaTipo?: "logo_original" | "logo_bn" | "manual_marca"
+}
+
+export const isTipoInsumoChecklist = (
+  value: string,
+): value is TipoInsumoChecklist =>
+  (TIPOS_INSUMO_CHECKLIST as readonly string[]).includes(value)
+
+export const LABEL_TIPO_INSUMO: Record<TipoInsumoChecklist, string> = {
+  imagen: "Imagen",
+  texto: "Texto",
+  archivo: "Archivo",
+  marca: "Marca (reutilizable)",
+}
 
 export type InstruccionesInsumosInput = {
   instrucciones?: string | null
@@ -266,13 +297,16 @@ export function tieneInstrucciones(p: {
   )
 }
 
-// ── Checklist de insumos (un ítem por línea) ─────────────────────────────────
+// ── Checklist de insumos (JSON tipado o legacy multilínea) ───────────────────
 
 const BULLET = /^\s*(?:[-*•·]|\d+[.)]|\[\s?\])\s+/
 
 /** Convierte texto multilínea en ítems; quita viñetas y líneas vacías. */
 export function parseChecklist(text: string | null | undefined): string[] {
   if (!text) return []
+  // JSON tipado → solo labels (compat con callers legacy).
+  const tipados = tryParseChecklistJson(text)
+  if (tipados) return tipados.map((i) => i.label)
   return String(text)
     .replace(/\r\n/g, "\n")
     .split("\n")
@@ -283,6 +317,103 @@ export function parseChecklist(text: string | null | undefined): string[] {
 export function checklistToText(items: readonly string[]): string | null {
   const clean = items.map((i) => i.trim()).filter(Boolean)
   return clean.length > 0 ? clean.join("\n") : null
+}
+
+/** Id estable para líneas legacy (sin UUID). */
+export function stableChecklistItemId(label: string): string {
+  const base = normalizarNombreAsset(label).replace(/\s+/g, "-").slice(0, 48)
+  return base ? `legacy-${base}` : "legacy-item"
+}
+
+function tryParseChecklistJson(
+  text: string,
+): ChecklistItemDef[] | null {
+  const t = text.trim()
+  if (!t.startsWith("[")) return null
+  try {
+    const raw = JSON.parse(t) as unknown
+    if (!Array.isArray(raw) || raw.length === 0) return null
+    const items: ChecklistItemDef[] = []
+    for (const row of raw) {
+      if (!row || typeof row !== "object") continue
+      const r = row as Record<string, unknown>
+      const label = cleanText(typeof r.label === "string" ? r.label : null)
+      const tipoRaw = typeof r.tipo === "string" ? r.tipo : ""
+      if (!label || !isTipoInsumoChecklist(tipoRaw)) continue
+      const id =
+        typeof r.id === "string" && r.id.trim()
+          ? r.id.trim()
+          : stableChecklistItemId(label)
+      const item: ChecklistItemDef = { id, label, tipo: tipoRaw }
+      if (
+        tipoRaw === "marca" &&
+        (r.marcaTipo === "logo_original" ||
+          r.marcaTipo === "logo_bn" ||
+          r.marcaTipo === "manual_marca")
+      ) {
+        item.marcaTipo = r.marcaTipo
+      }
+      items.push(item)
+    }
+    return items.length > 0 ? items : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Parsea checklist tipado (JSON) o legacy (líneas → tipo archivo / marca por
+ * heurística si se pasa `inferMarca`).
+ */
+export function parseChecklistItems(
+  text: string | null | undefined,
+  opts?: {
+    /** Si true, líneas legacy que parecen marca se tipan como marca. */
+    inferMarca?: (label: string) => ChecklistItemDef["marcaTipo"] | null
+  },
+): ChecklistItemDef[] {
+  if (!text) return []
+  const tipados = tryParseChecklistJson(String(text))
+  if (tipados) return tipados
+
+  return parseChecklist(text).map((label) => {
+    const marcaTipo = opts?.inferMarca?.(label) ?? null
+    if (marcaTipo) {
+      return {
+        id: stableChecklistItemId(label),
+        label,
+        tipo: "marca" as const,
+        marcaTipo,
+      }
+    }
+    return {
+      id: stableChecklistItemId(label),
+      label,
+      tipo: "archivo" as const,
+    }
+  })
+}
+
+export function checklistItemsToText(
+  items: readonly ChecklistItemDef[],
+): string | null {
+  const clean = items
+    .map((i) => ({
+      id: i.id.trim() || stableChecklistItemId(i.label),
+      label: i.label.trim(),
+      tipo: i.tipo,
+      ...(i.tipo === "marca" && i.marcaTipo ? { marcaTipo: i.marcaTipo } : {}),
+    }))
+    .filter((i) => i.label.length > 0 && isTipoInsumoChecklist(i.tipo))
+  if (clean.length === 0) return null
+  return JSON.stringify(clean)
+}
+
+export function newChecklistItemId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID()
+  }
+  return `item-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
 }
 
 /**

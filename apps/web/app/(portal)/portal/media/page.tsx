@@ -102,19 +102,65 @@ async function PortalMediaContactoPage() {
     ]),
   )
 
-  const insumosResult =
-    assets.length > 0
-      ? await admin
-          .from("media_asset_insumos")
-          .select("id, asset_ejecutado_id, nombre_archivo, created_at, cliente_id")
-          .in(
-            "asset_ejecutado_id",
-            assets.map((a) => a.id as string),
-          )
-          .in("cliente_id", media.clienteIds)
-          .order("created_at", { ascending: true })
-      : { data: [], error: null }
-  if (insumosResult.error) throw new Error(insumosResult.error.message)
+  type InsumoRowDb = {
+    id: string
+    asset_ejecutado_id: string
+    nombre_archivo: string | null
+    created_at: string
+    cliente_id: string
+    checklist_item_id: string | null
+    tipo: string | null
+    contenido_texto: string | null
+  }
+  let insumosRows: InsumoRowDb[] = []
+  if (assets.length > 0) {
+    const insumosResult = await admin
+      .from("media_asset_insumos")
+      .select(
+        "id, asset_ejecutado_id, nombre_archivo, created_at, cliente_id, checklist_item_id, tipo, contenido_texto",
+      )
+      .in(
+        "asset_ejecutado_id",
+        assets.map((a) => a.id as string),
+      )
+      .in("cliente_id", media.clienteIds)
+      .order("created_at", { ascending: true })
+    if (insumosResult.error?.code === "42703") {
+      const legacy = await admin
+        .from("media_asset_insumos")
+        .select("id, asset_ejecutado_id, nombre_archivo, created_at, cliente_id")
+        .in(
+          "asset_ejecutado_id",
+          assets.map((a) => a.id as string),
+        )
+        .in("cliente_id", media.clienteIds)
+        .order("created_at", { ascending: true })
+      if (legacy.error) throw new Error(legacy.error.message)
+      insumosRows = (legacy.data ?? []).map((r) => ({
+        id: r.id as string,
+        asset_ejecutado_id: r.asset_ejecutado_id as string,
+        nombre_archivo: (r.nombre_archivo as string | null) ?? null,
+        created_at: r.created_at as string,
+        cliente_id: r.cliente_id as string,
+        checklist_item_id: null,
+        tipo: null,
+        contenido_texto: null,
+      }))
+    } else if (insumosResult.error) {
+      throw new Error(insumosResult.error.message)
+    } else {
+      insumosRows = (insumosResult.data ?? []).map((r) => ({
+        id: r.id as string,
+        asset_ejecutado_id: r.asset_ejecutado_id as string,
+        nombre_archivo: (r.nombre_archivo as string | null) ?? null,
+        created_at: r.created_at as string,
+        cliente_id: r.cliente_id as string,
+        checklist_item_id: (r.checklist_item_id as string | null) ?? null,
+        tipo: (r.tipo as string | null) ?? null,
+        contenido_texto: (r.contenido_texto as string | null) ?? null,
+      }))
+    }
+  }
 
   // Insumos de marca por empresa (reutilizables). Si la tabla aún no existe
   // (migración 0027 sin aplicar), el portal sigue igual que antes.
@@ -167,15 +213,25 @@ async function PortalMediaContactoPage() {
 
   const insumosByAsset = new Map<
     string,
-    { id: string; nombreArchivo: string; createdAt: string }[]
+    {
+      id: string
+      nombreArchivo: string | null
+      createdAt: string
+      checklistItemId: string | null
+      tipo: string | null
+      contenidoTexto: string | null
+    }[]
   >()
-  for (const row of insumosResult.data ?? []) {
-    const aid = row.asset_ejecutado_id as string
+  for (const row of insumosRows) {
+    const aid = row.asset_ejecutado_id
     const list = insumosByAsset.get(aid) ?? []
     list.push({
-      id: row.id as string,
-      nombreArchivo: row.nombre_archivo as string,
-      createdAt: row.created_at as string,
+      id: row.id,
+      nombreArchivo: row.nombre_archivo,
+      createdAt: row.created_at,
+      checklistItemId: row.checklist_item_id,
+      tipo: row.tipo,
+      contenidoTexto: row.contenido_texto,
     })
     insumosByAsset.set(aid, list)
   }
