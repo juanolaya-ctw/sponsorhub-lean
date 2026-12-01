@@ -5,6 +5,14 @@ import { requireAdmin } from "@/lib/auth/require-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { ActivarCicloDialog } from "./activar-ciclo-dialog";
 import { ActivarAssetDialog } from "./activar-asset-dialog";
 import { CerrarCicloDialog } from "./cerrar-ciclo-dialog";

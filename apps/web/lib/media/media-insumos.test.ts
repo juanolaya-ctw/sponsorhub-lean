@@ -144,6 +144,9 @@ describe("flujo admin→contacto→portal→insumo (mocks)", () => {
       storagePath: "media-cliente/empresa-a/pieza-1/u-1-brief.pdf",
       subidoPor: "user-1",
       createdAt: "2026-01-01",
+      checklistItemId: null,
+      tipo: null,
+      contenidoTexto: null,
     }
     expect(
       authorizeDownloadMediaInsumo({
