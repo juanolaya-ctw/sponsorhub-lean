@@ -1,6 +1,7 @@
 "use client"
 
 import { Fragment, useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import {
   Table,
@@ -11,6 +12,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
+import { DatePicker } from "@/components/ui/date-picker"
 import { AssetEstadoSelect } from "./asset-estado-select"
 import { InstruccionesInsumosDialog } from "./instrucciones-insumos-dialog"
 import { EditarNotasDialog } from "./editar-notas-dialog"
@@ -24,7 +26,10 @@ import {
   type ChecklistItemDef,
 } from "@/lib/media/portal-cliente"
 import { tipoMarcaDeItem } from "@/lib/media/insumos-marca"
-import { firmarDescargaInsumoAdmin } from "../actions"
+import {
+  actualizarFechasPieza,
+  firmarDescargaInsumoAdmin,
+} from "../actions"
 
 type AssetEstado =
   | "pendiente_insumos"
@@ -186,30 +191,14 @@ export function AssetsCicloTable({
                     />
                   </TableCell>
                   <TableCell className="text-xs">
-                    {(() => {
-                      const e = estadoFechaLimite(a.insumosFechaLimite, hoy)
-                      const planeada = formatFechaCorta(a.fechaPlaneada)
-                      return (
-                        <div className="space-y-0.5">
-                          <p
-                            className={
-                              e === "vencida" &&
-                              a.estado === "pendiente_insumos"
-                                ? "font-medium text-amber-700"
-                                : undefined
-                            }
-                          >
-                            Insumos: {fechaLimite ?? "sin fecha"}
-                            {e === "vencida" && a.estado === "pendiente_insumos"
-                              ? " (vencida)"
-                              : ""}
-                          </p>
-                          <p className="text-muted-foreground">
-                            Planeada: {planeada ?? "sin fecha"}
-                          </p>
-                        </div>
-                      )
-                    })()}
+                    <AssetFechasCell
+                      assetId={a.id}
+                      clienteId={clienteId}
+                      fechaLimite={a.insumosFechaLimite}
+                      fechaPlaneada={a.fechaPlaneada}
+                      estado={a.estado}
+                      hoy={hoy}
+                    />
                   </TableCell>
                   <TableCell>
                     {a.evidenciasUrl ? (
@@ -271,6 +260,90 @@ export function AssetsCicloTable({
           })}
         </TableBody>
       </Table>
+    </div>
+  )
+}
+
+function AssetFechasCell({
+  assetId,
+  clienteId,
+  fechaLimite,
+  fechaPlaneada,
+  estado,
+  hoy,
+}: {
+  assetId: string
+  clienteId: string
+  fechaLimite: string | null
+  fechaPlaneada: string | null
+  estado: string
+  hoy: string
+}) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  const limiteEstado = estadoFechaLimite(fechaLimite, hoy)
+  const vencida =
+    limiteEstado === "vencida" && estado === "pendiente_insumos"
+
+  const save = (next: {
+    fechaLimite: string | null
+    fechaPlaneada: string | null
+  }) => {
+    setError(null)
+    startTransition(async () => {
+      const result = await actualizarFechasPieza(assetId, clienteId, next)
+      if (result.error) {
+        setError(result.error)
+        return
+      }
+      router.refresh()
+    })
+  }
+
+  return (
+    <div className="min-w-[11rem] space-y-1.5">
+      <div className="flex flex-col gap-0.5">
+        <span
+          className={
+            vencida
+              ? "text-[0.65rem] font-medium uppercase tracking-wide text-amber-700"
+              : "text-[0.65rem] font-medium uppercase tracking-wide text-muted-foreground"
+          }
+        >
+          Insumos{vencida ? " · vencida" : ""}
+        </span>
+        <DatePicker
+          size="sm"
+          value={fechaLimite}
+          disabled={pending}
+          placeholder="Sin fecha"
+          aria-label="Fecha límite de entrega de insumos"
+          onChange={(next) =>
+            save({ fechaLimite: next, fechaPlaneada })
+          }
+        />
+      </div>
+      <div className="flex flex-col gap-0.5">
+        <span className="text-[0.65rem] font-medium uppercase tracking-wide text-muted-foreground">
+          Planeada
+        </span>
+        <DatePicker
+          size="sm"
+          value={fechaPlaneada}
+          disabled={pending}
+          placeholder="Sin fecha"
+          aria-label="Fecha planeada de publicación"
+          onChange={(next) =>
+            save({ fechaLimite, fechaPlaneada: next })
+          }
+        />
+      </div>
+      {error ? (
+        <p className="text-[0.7rem] text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   )
 }

@@ -2,6 +2,7 @@
 
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
+import { DatePicker } from "@/components/ui/date-picker"
 import { ChecklistItemsEditor } from "@/components/media/checklist-items-editor"
 import {
   FORMATO_MAX,
@@ -63,29 +64,33 @@ export function InstruccionesInsumosFields({
           <Label htmlFor={`${idPrefix}-fecha`}>
             Fecha límite de entrega de insumos
           </Label>
-          <Input
-            id={`${idPrefix}-fecha`}
-            type="date"
-            value={value.fechaLimite}
-            onChange={(e) =>
-              onChange({ ...value, fechaLimite: e.target.value })
-            }
-            className="mt-1"
-          />
+          <div className="mt-1">
+            <DatePicker
+              id={`${idPrefix}-fecha`}
+              value={value.fechaLimite || null}
+              onChange={(next) =>
+                onChange({ ...value, fechaLimite: next ?? "" })
+              }
+              placeholder="Sin fecha"
+              aria-label="Fecha límite de entrega de insumos"
+            />
+          </div>
         </div>
         <div>
           <Label htmlFor={`${idPrefix}-planeada`}>
             Fecha planeada de publicación
           </Label>
-          <Input
-            id={`${idPrefix}-planeada`}
-            type="date"
-            value={value.fechaPlaneada}
-            onChange={(e) =>
-              onChange({ ...value, fechaPlaneada: e.target.value })
-            }
-            className="mt-1"
-          />
+          <div className="mt-1">
+            <DatePicker
+              id={`${idPrefix}-planeada`}
+              value={value.fechaPlaneada || null}
+              onChange={(next) =>
+                onChange({ ...value, fechaPlaneada: next ?? "" })
+              }
+              placeholder="Sin fecha"
+              aria-label="Fecha planeada de publicación"
+            />
+          </div>
         </div>
       </div>
       <div>

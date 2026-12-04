@@ -655,6 +655,39 @@ export async function actualizarInstruccionesInsumos(
   return { error: null, success: true };
 }
 
+/**
+ * Actualiza solo las fechas de la pieza (límite de insumos / planeada).
+ * El cliente las ve en /portal/media.
+ */
+export async function actualizarFechasPieza(
+  assetEjecutadoId: string,
+  clienteId: string,
+  input: { fechaLimite: string | null; fechaPlaneada: string | null },
+): Promise<MediaActionState> {
+  await requireAdmin();
+  const normalized = normalizeInstruccionesInsumos({
+    fechaLimite: input.fechaLimite,
+    fechaPlaneada: input.fechaPlaneada,
+  });
+  if (!normalized.ok) return { error: normalized.error };
+
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("media_assets_ejecutados")
+    .update({
+      insumos_fecha_limite: normalized.patch.insumos_fecha_limite,
+      fecha_planeada: normalized.patch.fecha_planeada ?? null,
+    })
+    .eq("id", assetEjecutadoId)
+    .select("id");
+
+  if (error) return { error: error.message };
+  if (!data || data.length === 0) return { error: "Pieza no encontrada." };
+
+  revalidateMedia(clienteId);
+  return { error: null, success: true };
+}
+
 export async function eliminarAssetEjecutado(
   assetId: string,
   clienteId: string,

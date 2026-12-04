@@ -9,6 +9,9 @@ import {
   type ArchivoMarca,
 } from "@/lib/media/insumos-marca"
 import {
+  estadoFechaLimite,
+  fechaPlaneadaVisible,
+  formatFechaCorta,
   formatPeriodoCiclo,
   hoyBogota,
   instruccionesEfectivas,
@@ -348,7 +351,7 @@ async function PortalMediaSponsorPage() {
       ? await supabase
           .from("media_assets_ejecutados")
           .select(
-            "id, billing_cycle_id, asset_id, costo_creditos, estado, evidencias_url, entregado_at",
+            "id, billing_cycle_id, asset_id, costo_creditos, estado, evidencias_url, entregado_at, insumos_fecha_limite, fecha_planeada",
           )
           .in("billing_cycle_id", allCycleIds)
           .order("created_at", { ascending: false })
@@ -473,6 +476,19 @@ async function PortalMediaSponsorPage() {
                   const deliveredAt = formatDate(
                     a.entregado_at as string | null,
                   )
+                  const hoy = hoyBogota()
+                  const fechaLimiteRaw =
+                    (a.insumos_fecha_limite as string | null) ?? null
+                  const fechaLimite = formatFechaCorta(fechaLimiteRaw)
+                  const limiteEstado = estadoFechaLimite(fechaLimiteRaw, hoy)
+                  const planeada = formatFechaCorta(
+                    fechaPlaneadaVisible(
+                      (a.fecha_planeada as string | null) ?? null,
+                      hoy,
+                    ),
+                  )
+                  const limiteVencida =
+                    limiteEstado === "vencida" && estado === "pendiente_insumos"
                   return (
                     <div
                       key={a.id as string}
@@ -480,6 +496,26 @@ async function PortalMediaSponsorPage() {
                     >
                       <div>
                         <p className="font-medium">{nombre}</p>
+                        {fechaLimite ? (
+                          <p
+                            className={
+                              limiteVencida
+                                ? "mt-0.5 text-xs font-medium text-amber-700"
+                                : "mt-0.5 text-xs text-muted-foreground"
+                            }
+                          >
+                            Entrega de insumos: {fechaLimite}
+                            {limiteVencida ? " (vencida)" : ""}
+                            {limiteEstado === "hoy" && !limiteVencida
+                              ? " (hoy)"
+                              : ""}
+                          </p>
+                        ) : null}
+                        {planeada && !deliveredAt ? (
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            Publicación prevista: {planeada}
+                          </p>
+                        ) : null}
                         {deliveredAt ? (
                           <p className="mt-0.5 text-xs text-muted-foreground">
                             Entregado: {deliveredAt}
